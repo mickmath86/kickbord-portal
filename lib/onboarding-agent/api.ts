@@ -24,6 +24,18 @@ export type Widget =
   | { type: 'credential'; key: string; label: string; service: string; ask_username: boolean }
   | { type: 'link'; key: string; label: string; url: string; instructions?: string }
   | { type: 'complete' }
+  | { type: 'form'; id: string; title: string; confirm: boolean; fields: FormField[] }
+  | { type: 'upload'; key: string; label: string; help: string; file_types: 'spreadsheet' | 'document' | 'image' | 'any'; multiple: boolean }
+
+export type FormField = {
+  key: string
+  label: string
+  input: 'text' | 'textarea' | 'email' | 'tel' | 'url' | 'select' | 'yesno'
+  options: string[]
+  value: string
+  required: boolean
+  help: string
+}
 
 export type ChatMessage = { id: number; role: 'user' | 'assistant' | 'event'; content: string; widgets: Widget[] }
 export type ChatState = { status: string; first_name: string | null; business_name: string | null; messages: ChatMessage[] }

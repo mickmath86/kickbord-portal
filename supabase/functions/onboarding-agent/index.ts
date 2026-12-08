@@ -16,6 +16,15 @@ const MAX_TOOL_ROUNDS = 6
 const MAX_MESSAGE_CHARS = 4000
 const MAX_CONTEXT_CHARS = 60_000
 const MAX_SESSION_MESSAGES = 400
+const UPLOAD_BUCKET = 'onboarding-uploads'
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024 // matches the bucket's file size limit
+const FILE_TYPES: Record<string, string[]> = {
+  spreadsheet: ['csv', 'xlsx', 'xls'],
+  document: ['pdf', 'docx', 'doc', 'csv', 'xlsx', 'xls', 'txt'],
+  image: ['png', 'jpg', 'jpeg', 'webp', 'heic', 'svg'],
+  any: ['csv', 'xlsx', 'xls', 'pdf', 'docx', 'doc', 'txt', 'png', 'jpg', 'jpeg', 'webp', 'heic', 'svg'],
+}
+const FIELD_INPUTS = ['text', 'textarea', 'email', 'tel', 'url', 'select', 'yesno'] as const
 
 type Json = Record<string, unknown>
 type Playbook = {
@@ -30,7 +39,7 @@ type Playbook = {
   active: boolean
   updated_at: string
 }
-type ChecklistItem = { key: string; label: string; how_to?: string; required?: boolean; sensitive?: boolean }
+type ChecklistItem = { key: string; label: string; how_to?: string; required?: boolean; sensitive?: boolean; upload?: boolean }
 type LinkItem = { key: string; label: string; url: string; instructions?: string }
 type Session = {
   id: string
@@ -64,6 +73,17 @@ type Widget =
   | { type: 'credential'; key: string; label: string; service: string; ask_username: boolean }
   | { type: 'link'; key: string; label: string; url: string; instructions?: string }
   | { type: 'complete' }
+  | { type: 'form'; id: string; title: string; confirm: boolean; fields: FormField[] }
+  | { type: 'upload'; key: string; label: string; help: string; file_types: string; multiple: boolean }
+type FormField = {
+  key: string
+  label: string
+  input: (typeof FIELD_INPUTS)[number]
+  options: string[]
+  value: string
+  required: boolean
+  help: string
+}
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -280,6 +300,59 @@ const TOOLS = [
   },
   {
     type: 'function',
+    name: 'show_form',
+    description:
+      'Show a small form inside the chat with 1 to 6 input fields, so the client can answer several related questions at once (for example business name, phone, address, hours). Use confirm=true when you already have the info on file: pre-fill every field with what we have and ask them to check it and press "Looks right" (they can edit any field). Answers are saved automatically when they submit.',
+    parameters: {
+      type: 'object',
+      properties: {
+        form_id: { type: 'string', description: 'snake_case id for this form, e.g. business_basics' },
+        title: { type: 'string', description: 'Short heading, e.g. "Your business info"' },
+        confirm: { type: 'boolean', description: 'true = fields are pre-filled from what we have and the client confirms or edits them' },
+        fields: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              key: { type: 'string', description: 'Checklist key when one matches, else short snake_case' },
+              label: { type: 'string', description: 'Plain question or field name' },
+              input: { type: 'string', enum: [...FIELD_INPUTS] },
+              options: { type: 'array', items: { type: 'string' }, description: 'Choices for select; empty array otherwise' },
+              value: { type: 'string', description: 'Pre-filled value we already have, or empty string' },
+              required: { type: 'boolean' },
+              help: { type: 'string', description: 'Optional one-line hint on where to find it, or empty string' },
+            },
+            required: ['key', 'label', 'input', 'options', 'value', 'required', 'help'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['form_id', 'title', 'confirm', 'fields'],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  {
+    type: 'function',
+    name: 'request_upload',
+    description:
+      'Show an upload box so the client can attach files from their phone or computer: a customer/contact list (CSV or Excel), a price book or price sheet, logo, photos of their work, license or insurance documents, etc. You cannot read the file contents; you only learn the file names.',
+    parameters: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Checklist key when one matches, else snake_case, e.g. past_customers_list' },
+        label: { type: 'string', description: 'What to upload, e.g. "Past customer list"' },
+        help: { type: 'string', description: 'Plain, step-by-step tip on where to find or how to export the file, or empty string' },
+        file_types: { type: 'string', enum: ['spreadsheet', 'document', 'image', 'any'] },
+        multiple: { type: 'boolean' },
+      },
+      required: ['key', 'label', 'help', 'file_types', 'multiple'],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  {
+    type: 'function',
     name: 'complete_onboarding',
     description:
       'Finish the onboarding once every required checklist item is saved (an answer like "Not available" or "Does not apply" counts). Include a short summary for the Kickbord team.',
@@ -328,7 +401,8 @@ function buildInstructions(c: Ctx) {
   for (const it of c.checklist) {
     const a = c.answers.get(it.key)
     const how = it.how_to ? ` (how to find it: ${it.how_to})` : ''
-    lines.push(a ? `- [x] ${it.key}: ${it.label} = ${a.value}` : `- [ ] ${it.key}: ${it.label}${it.required ? ' (required)' : ''}${how}`)
+    const up = it.upload ? ' (file upload: use request_upload)' : ''
+    lines.push(a ? `- [x] ${it.key}: ${it.label} = ${a.value}` : `- [ ] ${it.key}: ${it.label}${it.required ? ' (required)' : ''}${up}${how}`)
   }
   const extra = [...c.answers.entries()].filter(([k]) => !c.checklist.some((i) => i.key === k))
   if (extra.length) {
@@ -341,10 +415,13 @@ function buildInstructions(c: Ctx) {
   lines.push(
     '',
     '## How to use your functions',
-    '- save_answers right away whenever you learn something. One question at a time.',
+    '- Prefer show_form for simple facts: group 3 to 6 related questions into one form (for example business name, business phone, address, service area, hours) instead of asking them one by one. Keep open-ended or judgement questions (how calls should be answered, common customer questions) as normal chat questions, one at a time.',
+    '- When we already have info on file (What we already know, call notes, or answers marked from call notes), do not ask it fresh: show_form with confirm=true and every field pre-filled, and ask them to check it. Never pre-fill a value you are guessing.',
+    '- Form submissions and uploads are saved automatically; do not call save_answers for them. Use save_answers for things they tell you in normal chat, right away.',
+    '- request_upload for files (customer/contact lists, price books, logo, photos, documents). Give simple steps for exporting or finding the file, e.g. how to export customers to CSV from their job software if they mention it.',
+    '- Show at most one form, upload box, locked box or link button per message, then wait for them to finish it.',
     '- request_credential for any password. Answers that say "Saved in the locked box" are done.',
     '- share_link only with a link_key from the list above. Never write out or invent URLs.',
-    '- After a locked box or link button is showing, wait for the client to finish it before moving on.',
     '- complete_onboarding when every required item is saved. Then thank them and tell them the Kickbord team will take it from here.',
     `Today is ${new Date().toISOString().slice(0, 10)}.`,
   )
@@ -389,6 +466,48 @@ async function execTool(c: Ctx, name: string, args: Json): Promise<Json> {
     if (!link) return { ok: false, error: `Unknown link_key. Allowed: ${c.session.links.map((l) => l.key).join(', ') || 'none'}` }
     c.widgets.push({ type: 'link', key: link.key, label: link.label, url: link.url, instructions: link.instructions })
     return { ok: true, note: 'The link button is showing below your message. Explain what to do, then wait for them to press Done.' }
+  }
+  if (name === 'show_form') {
+    if (c.widgets.some((w) => w.type === 'form' || w.type === 'upload')) return { ok: false, error: 'Only one form or upload box per message.' }
+    const fields: FormField[] = []
+    const seen = new Set<string>()
+    for (const raw of (Array.isArray(args.fields) ? args.fields : []).slice(0, 6)) {
+      const f = raw as Json
+      const key = keyOf(f.key)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      const input = (FIELD_INPUTS as readonly string[]).includes(String(f.input)) ? (f.input as FormField['input']) : 'text'
+      const options = (Array.isArray(f.options) ? f.options : []).map((o) => str(o, 120)).filter(Boolean).slice(0, 12)
+      const prior = c.answers.get(key)?.value ?? ''
+      const value = prior.startsWith('Saved in the locked box') || prior.startsWith('Uploaded:') ? '' : str(f.value, 2000)
+      fields.push({
+        key,
+        label: str(f.label, 200) || c.checklist.find((i) => i.key === key)?.label || key,
+        input: input === 'select' && !options.length ? 'text' : input,
+        options,
+        value,
+        required: f.required === true,
+        help: str(f.help, 300),
+      })
+    }
+    if (!fields.length) return { ok: false, error: 'A form needs at least one field.' }
+    c.widgets.push({ type: 'form', id: keyOf(args.form_id) || 'form', title: str(args.title, 120), confirm: args.confirm === true, fields })
+    return { ok: true, note: 'The form is showing below your message. In one short sentence tell them what to fill in (or to check the pre-filled info), then wait.' }
+  }
+  if (name === 'request_upload') {
+    if (c.widgets.some((w) => w.type === 'form' || w.type === 'upload')) return { ok: false, error: 'Only one form or upload box per message.' }
+    const key = keyOf(args.key)
+    if (!key) return { ok: false, error: 'Invalid key.' }
+    const ft = String(args.file_types)
+    c.widgets.push({
+      type: 'upload',
+      key,
+      label: str(args.label, 120) || key,
+      help: str(args.help, 600),
+      file_types: FILE_TYPES[ft] ? ft : 'any',
+      multiple: args.multiple === true,
+    })
+    return { ok: true, note: 'The upload box is showing below your message. Tell them what to attach in plain words, then wait.' }
   }
   if (name === 'complete_onboarding') {
     const missing = c.checklist.filter((i) => i.required && !c.answers.get(i.key)?.value).map((i) => `${i.key} (${i.label})`)
@@ -545,9 +664,40 @@ async function clientState(session: Session) {
   }
 }
 
-function lastWidget(msgs: MsgRow[], type: 'credential' | 'link', key: string) {
+function lastWidget(msgs: MsgRow[], type: 'credential' | 'link' | 'upload', key: string) {
   const last = [...msgs].reverse().find((m) => m.role === 'assistant')
   return (last?.widget ?? []).find((w) => w.type === type && 'key' in w && w.key === key) as Widget | undefined
+}
+
+function lastForm(msgs: MsgRow[], id: string) {
+  const last = [...msgs].reverse().find((m) => m.role === 'assistant')
+  return (last?.widget ?? []).find((w) => w.type === 'form' && w.id === id) as Extract<Widget, { type: 'form' }> | undefined
+}
+
+const extOf = (name: string) => (name.toLowerCase().match(/\.([a-z0-9]{1,5})$/) || [])[1] || ''
+const safeFileName = (name: string) =>
+  name.normalize('NFKD').replace(/[^A-Za-z0-9._ -]+/g, '').replace(/\s+/g, '-').replace(/^[.-]+/, '').slice(-100) || 'file'
+const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+
+async function listUploads(sessionId: string) {
+  const root = `agent/${sessionId}`
+  const { data: folders } = await db.storage.from(UPLOAD_BUCKET).list(root, { limit: 100 })
+  const files: { key: string; path: string; name: string; size: number; created_at: string }[] = []
+  for (const f of folders ?? []) {
+    if (f.id) continue // a file directly under root (not expected)
+    const { data: items } = await db.storage.from(UPLOAD_BUCKET).list(`${root}/${f.name}`, { limit: 100, sortBy: { column: 'created_at', order: 'asc' } })
+    for (const it of items ?? []) {
+      if (!it.id) continue
+      files.push({
+        key: f.name,
+        path: `${root}/${f.name}/${it.name}`,
+        name: it.name.replace(/^\d{10,}-/, ''),
+        size: Number((it.metadata as Json | null)?.size ?? 0),
+        created_at: String(it.created_at ?? ''),
+      })
+    }
+  }
+  return files
 }
 
 // ---------- handlers ----------
@@ -677,6 +827,82 @@ async function handle(req: Request): Promise<Response> {
       await runTurn(session, [{ role: 'event', content: `The client saved their ${w.label} in the locked box. [key:${key}]` }])
       return json(await clientState(session))
     }
+    if (action === 'client.form') {
+      const id = keyOf(body.form_id)
+      const msgs = await history(session.id)
+      const w = lastForm(msgs, id)
+      if (!w) throw new HttpError(400, 'That form has expired. Ask the assistant to show it again.')
+      if (body.skip === true) {
+        await runTurn(session, [{ role: 'user', content: `I'll skip "${w.title || 'this form'}" for now.` }])
+        return json(await clientState(session))
+      }
+      const values = (body.values ?? {}) as Json
+      const now = new Date().toISOString()
+      const rows: Json[] = []
+      const lines: string[] = []
+      for (const f of w.fields) {
+        let v = str(values[f.key], 2000)
+        if (f.input === 'select' && v && !f.options.includes(v)) v = ''
+        if (f.input === 'yesno' && v && !['Yes', 'No'].includes(v)) v = ''
+        if (!v && f.required) throw new HttpError(400, `Please fill in: ${f.label}`)
+        if (!v) continue
+        rows.push({ session_id: session.id, key: f.key, label: f.label, value: v, source: 'chat', updated_at: now })
+        lines.push(`${f.label}: ${v}`)
+      }
+      if (rows.length) {
+        const { error } = await db.from('ob_answers').upsert(rows)
+        if (error) throw new HttpError(500, 'Could not save that. Please try again.')
+      }
+      const changed = w.confirm && w.fields.some((f) => f.value && str(values[f.key], 2000) !== f.value)
+      const header = w.confirm ? (changed ? 'I checked this and made some changes:' : 'Yes, this all looks right:') : `${w.title || 'My answers'}:`
+      await runTurn(session, [{ role: 'user', content: lines.length ? `${header}\n${lines.join('\n')}` : 'I left these blank for now.' }])
+      return json(await clientState(session))
+    }
+    if (action === 'client.upload_url') {
+      const key = keyOf(body.key)
+      const msgs = await history(session.id)
+      const w = lastWidget(msgs, 'upload', key) as Extract<Widget, { type: 'upload' }> | undefined
+      if (!w) throw new HttpError(400, 'That upload box has expired. Ask the assistant to show it again.')
+      const name = str(body.name, 300)
+      const size = Number(body.size)
+      const ext = extOf(name)
+      if (!name || !ext || !(FILE_TYPES[w.file_types] ?? FILE_TYPES.any).includes(ext)) {
+        throw new HttpError(400, `That file type isn't supported here. Use: ${(FILE_TYPES[w.file_types] ?? FILE_TYPES.any).join(', ')}.`)
+      }
+      if (!Number.isFinite(size) || size <= 0) throw new HttpError(400, 'That file looks empty.')
+      if (size > MAX_UPLOAD_BYTES) throw new HttpError(400, 'That file is over 15 MB. Try a smaller file, or email it to Kickbord.')
+      const path = `agent/${session.id}/${key}/${Date.now()}-${safeFileName(name)}`
+      const { data, error } = await db.storage.from(UPLOAD_BUCKET).createSignedUploadUrl(path)
+      if (error || !data) {
+        console.error('signed upload url failed', error?.message)
+        throw new HttpError(500, "We couldn't start the upload. Please try again.")
+      }
+      return json({ bucket: UPLOAD_BUCKET, path: data.path, token: data.token })
+    }
+    if (action === 'client.upload_done') {
+      const key = keyOf(body.key)
+      const msgs = await history(session.id)
+      const w = lastWidget(msgs, 'upload', key) as Extract<Widget, { type: 'upload' }> | undefined
+      if (!w) throw new HttpError(400, 'That upload box has expired. Ask the assistant to show it again.')
+      if (body.skip === true) {
+        const reason = str(body.reason, 200)
+        await runTurn(session, [{ role: 'user', content: reason || `I'll skip uploading ${w.label} for now.` }])
+        return json(await clientState(session))
+      }
+      const all = (await listUploads(session.id)).filter((f) => f.key === key)
+      if (!all.length) throw new HttpError(400, 'No files arrived yet. Try attaching them again.')
+      const label = all.map((f) => `${f.name} (${sizeText(f.size)})`).join(', ')
+      await db.from('ob_answers').upsert({
+        session_id: session.id,
+        key,
+        label: w.label,
+        value: `Uploaded: ${label}`,
+        source: 'chat',
+        updated_at: new Date().toISOString(),
+      })
+      await runTurn(session, [{ role: 'user', content: `I uploaded ${w.label}: ${all.map((f) => f.name).join(', ')}` }])
+      return json(await clientState(session))
+    }
     if (action === 'client.link') {
       const key = keyOf(body.key)
       const msgs = await history(session.id)
@@ -771,9 +997,10 @@ async function handle(req: Request): Promise<Response> {
 
     if (action === 'admin.session.get') {
       const ctx = await loadCtx(session)
-      const [msgs, { data: creds }] = await Promise.all([
+      const [msgs, { data: creds }, uploads] = await Promise.all([
         history(session.id),
         db.from('ob_credentials').select('id, key, label, username, created_at').eq('session_id', session.id).order('created_at'),
+        listUploads(session.id),
       ])
       const { invite_token, ...rest } = session
       return json({
@@ -783,8 +1010,16 @@ async function handle(req: Request): Promise<Response> {
         checklist: ctx.checklist.map((i) => ({ ...i, answer: ctx.answers.get(i.key) ?? null })),
         extra_answers: [...ctx.answers.entries()].filter(([k]) => !ctx.checklist.some((i) => i.key === k)).map(([key, a]) => ({ key, ...a })),
         credentials: creds ?? [],
+        uploads,
         messages: msgs,
       })
+    }
+    if (action === 'admin.session.file') {
+      const path = str(body.path, 500)
+      if (!path.startsWith(`agent/${session.id}/`) || path.includes('..')) throw new HttpError(404, 'Not found.')
+      const { data, error } = await db.storage.from(UPLOAD_BUCKET).createSignedUrl(path, 300, { download: true })
+      if (error || !data) throw new HttpError(404, 'File not found.')
+      return json({ url: data.signedUrl })
     }
     if (action === 'admin.session.reveal') {
       const credId = str(body.credential_id, 60)
@@ -832,7 +1067,7 @@ async function handle(req: Request): Promise<Response> {
       const it = raw as Json
       const k = keyOf(it.key) || keyOf(it.label)
       const label = str(it.label, 300)
-      return k && label ? [{ key: k, label, how_to: str(it.how_to, 1000), required: it.required !== false, sensitive: it.sensitive === true }] : []
+      return k && label ? [{ key: k, label, how_to: str(it.how_to, 1000), required: it.required !== false, sensitive: it.sensitive === true, upload: it.upload === true }] : []
     })
     const row = {
       key,
