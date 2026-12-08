@@ -152,7 +152,7 @@ function FormBox({ w, busy, onSubmit, onSkip }: { w: Extract<Widget, { type: "fo
 const ACCEPT: Record<string, string> = {
   spreadsheet: ".csv,.xlsx,.xls",
   document: ".pdf,.docx,.doc,.csv,.xlsx,.xls,.txt",
-  image: ".png,.jpg,.jpeg,.webp,.heic,.svg,image/*",
+  image: ".png,.jpg,.jpeg,.webp,.heic,.svg,.pdf,image/*",
   any: ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.png,.jpg,.jpeg,.webp,.heic,.svg,image/*",
 }
 const MIME: Record<string, string> = {
