@@ -292,6 +292,7 @@ type Detail = {
   checklist: { key: string; label: string; required?: boolean; answer: { value: string; source: string } | null }[]
   extra_answers: { key: string; label: string; value: string; source: string }[]
   credentials: { id: string; key: string; label: string; username: string | null; created_at: string }[]
+  uploads: { key: string; path: string; name: string; size: number; created_at: string }[]
   messages: { id: number; role: string; content: string; created_at: string }[]
 }
 
@@ -316,6 +317,36 @@ function Reveal({ sessionId, credId }: { sessionId: string; credId: string }) {
     >
       <EyeIcon className="size-4" /> Reveal
     </Button>
+  )
+}
+
+function DownloadFile({ sessionId, path }: { sessionId: string; path: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="flex items-center gap-2">
+      {error && <span className="text-destructive text-xs">{error}</span>}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          setError(null)
+          try {
+            const { url } = await agent<{ url: string }>("admin.session.file", { id: sessionId, path })
+            window.location.href = url
+          } catch (e) {
+            setError(errText(e))
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        {busy ? "Getting file…" : "Download"}
+      </Button>
+    </div>
   )
 }
 
@@ -442,6 +473,28 @@ export function OnboardingDetail({ id, emailed }: { id: string; emailed?: string
 
       <Card>
         <CardHeader>
+          <CardTitle>Uploaded files</CardTitle>
+          <CardDescription>Private. Download links expire after 5 minutes.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {!d.uploads?.length && <p className="text-muted-foreground text-sm">None yet.</p>}
+          {d.uploads?.map((f) => (
+            <div key={f.path} className="flex flex-wrap items-center justify-between gap-3 border-b py-2 last:border-0">
+              <div className="min-w-0 text-sm">
+                <div className="truncate font-medium">{f.name}</div>
+                <div className="text-muted-foreground text-xs">
+                  {d.checklist.find((c) => c.key === f.key)?.label || d.extra_answers.find((a) => a.key === f.key)?.label || f.key}
+                  {f.size ? ` · ${f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}` : ""}
+                </div>
+              </div>
+              <DownloadFile sessionId={id} path={f.path} />
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Call notes from Notion</CardTitle>
           <CardDescription>{s.notion_url ? s.context_status || "Not loaded yet." : "No Notion link added."}</CardDescription>
         </CardHeader>
@@ -486,7 +539,7 @@ export function OnboardingDetail({ id, emailed }: { id: string; emailed?: string
 
 // ---------------- playbooks ----------------
 
-type Item = { key: string; label: string; how_to: string; required: boolean; sensitive?: boolean }
+type Item = { key: string; label: string; how_to: string; required: boolean; sensitive?: boolean; upload?: boolean }
 type Book = { key: string; name: string; kind: "base" | "service"; description: string; instructions: string; checklist: Item[]; sort: number; active: boolean; updated_at?: string }
 
 function BookEditor({ book, onSaved }: { book: Book; onSaved: () => void }) {
@@ -526,11 +579,14 @@ function BookEditor({ book, onSaved }: { book: Book; onSaved: () => void }) {
         <div className="flex flex-col gap-2">
           <Label>Checklist (what must be collected)</Label>
           {b.checklist.map((it, i) => (
-            <div key={i} className="grid gap-2 rounded-lg border p-3 md:grid-cols-[1.6fr_1.4fr_auto_auto]">
+            <div key={i} className="grid gap-2 rounded-lg border p-3 md:grid-cols-[1.6fr_1.4fr_auto_auto_auto]">
               <Input placeholder="What to collect" value={it.label} onChange={(e) => setItem(i, { label: e.target.value })} />
               <Input placeholder="How to find it / where (optional)" value={it.how_to} onChange={(e) => setItem(i, { how_to: e.target.value })} />
               <label className="flex items-center gap-2 text-xs">
                 <input type="checkbox" className="size-4" checked={it.required} onChange={(e) => setItem(i, { required: e.target.checked })} /> Required
+              </label>
+              <label className="flex items-center gap-2 text-xs" title="The assistant asks the client to upload a file for this item">
+                <input type="checkbox" className="size-4" checked={!!it.upload} onChange={(e) => setItem(i, { upload: e.target.checked })} /> File upload
               </label>
               <Button type="button" variant="ghost" size="icon" aria-label="Remove item" onClick={() => set({ checklist: b.checklist.filter((_, j) => j !== i) })}>
                 <Trash2Icon className="size-4" />
