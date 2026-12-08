@@ -569,6 +569,32 @@ async function handle(req: Request): Promise<Response> {
     return json({ first_name: c?.first_name ?? null, business_name: c?.business_name ?? null, email_hint: masked, claimed: !!s.claimed_by, status: s.status })
   }
 
+  // Public: email + password sign-up from the welcome page. The invite link was already emailed to this
+  // address, so the account is created pre-confirmed (no second confirmation email). Only works for an
+  // active, unclaimed invite, and only for the exact email the invite was sent to.
+  if (action === 'invite.signup') {
+    const token = str(body.token, 100)
+    const email = str(body.email, 200).trim().toLowerCase()
+    const password = typeof body.password === 'string' ? body.password : ''
+    if (!token || !email) throw new HttpError(400, 'Enter your email.')
+    if (password.length < 8 || password.length > 72) throw new HttpError(400, 'Your password needs at least 8 characters.')
+    const { data: s } = await db.from('ob_sessions').select('client_id, status, claimed_by').eq('invite_token', token).maybeSingle()
+    if (!s || s.status === 'cancelled') throw new HttpError(404, 'This invite link is no longer active. Ask Kickbord for a new one.')
+    if (s.claimed_by) throw new HttpError(409, 'This invite already has an account. Log in to continue.')
+    const { data: c } = await db.from('clients').select('email').eq('id', s.client_id).single()
+    const inviteEmail = String(c?.email ?? '').trim().toLowerCase()
+    if (!inviteEmail || inviteEmail !== email) {
+      throw new HttpError(400, 'Use the same email your invite was sent to, or sign up with Google.')
+    }
+    const { error } = await db.auth.admin.createUser({ email, password, email_confirm: true })
+    if (error) {
+      if (/already|registered|exists/i.test(error.message)) throw new HttpError(409, 'You already have an account. Log in to continue.')
+      console.error('invite.signup createUser failed', error.message)
+      throw new HttpError(500, "We couldn't create your account. Please try again or sign up with Google.")
+    }
+    return json({ ok: true })
+  }
+
   // ----- client actions -----
   if (action.startsWith('client.')) {
     const user = await getUser(req)

@@ -114,7 +114,7 @@ export default async function WelcomePage({
                   <Field>
                     <FieldLabel htmlFor="email">Email</FieldLabel>
                     <Input id="email" name="email" type="email" autoComplete="email" required />
-                    <FieldDescription>We sent your invite to {email_hint}.</FieldDescription>
+                    <FieldDescription>Use the email your invite was sent to ({email_hint}).</FieldDescription>
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="password">Create a password</FieldLabel>
