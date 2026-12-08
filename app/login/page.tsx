@@ -5,16 +5,16 @@ import { GalleryVerticalEndIcon } from "lucide-react"
 async function LoginFormWithError({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>
+  searchParams: Promise<{ error?: string; next?: string }>
 }) {
-  const { error } = await searchParams
-  return <LoginForm error={error} />
+  const { error, next } = await searchParams
+  return <LoginForm error={error} next={next} />
 }
 
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>
+  searchParams: Promise<{ error?: string; next?: string }>
 }) {
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
