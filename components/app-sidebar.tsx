@@ -186,6 +186,16 @@ export function AppSidebar({
           url: "/admin",
           icon: <ShieldIcon />,
         },
+        {
+          title: "Onboarding",
+          url: "/admin/onboarding",
+          icon: <ListIcon />,
+        },
+        {
+          title: "Playbooks",
+          url: "/admin/playbooks",
+          icon: <FileTextIcon />,
+        },
         ...data.navSecondary,
       ]
     : data.navSecondary

@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
+import { safeNext } from "@/lib/onboarding-agent/api"
 
 export async function login(formData: FormData) {
   const supabase = await createClient()
@@ -11,11 +12,13 @@ export async function login(formData: FormData) {
     password: formData.get("password") as string,
   })
 
+  const next = safeNext(formData.get("next") as string | null)
   if (error) {
-    redirect(`/login?error=${encodeURIComponent(error.message)}`)
+    const back = next !== "/dashboard" ? `&next=${encodeURIComponent(next)}` : ""
+    redirect(`/login?error=${encodeURIComponent(error.message)}${back}`)
   }
 
-  redirect("/dashboard")
+  redirect(next)
 }
 
 export async function signup(formData: FormData) {
