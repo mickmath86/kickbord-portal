@@ -21,7 +21,7 @@ const MAX_UPLOAD_BYTES = 15 * 1024 * 1024 // matches the bucket's file size limi
 const FILE_TYPES: Record<string, string[]> = {
   spreadsheet: ['csv', 'xlsx', 'xls'],
   document: ['pdf', 'docx', 'doc', 'csv', 'xlsx', 'xls', 'txt'],
-  image: ['png', 'jpg', 'jpeg', 'webp', 'heic', 'svg'],
+  image: ['png', 'jpg', 'jpeg', 'webp', 'heic', 'svg', 'pdf'],
   any: ['csv', 'xlsx', 'xls', 'pdf', 'docx', 'doc', 'txt', 'png', 'jpg', 'jpeg', 'webp', 'heic', 'svg'],
 }
 const FIELD_INPUTS = ['text', 'textarea', 'email', 'tel', 'url', 'select', 'yesno'] as const
@@ -402,7 +402,8 @@ function buildInstructions(c: Ctx) {
     const a = c.answers.get(it.key)
     const how = it.how_to ? ` (how to find it: ${it.how_to})` : ''
     const up = it.upload ? ' (file upload: use request_upload)' : ''
-    lines.push(a ? `- [x] ${it.key}: ${it.label} = ${a.value}` : `- [ ] ${it.key}: ${it.label}${it.required ? ' (required)' : ''}${up}${how}`)
+    if (a && a.source === 'context') lines.push(`- [on file, not yet confirmed] ${it.key}: ${it.label} = ${a.value}`)
+    else lines.push(a ? `- [x] ${it.key}: ${it.label} = ${a.value}` : `- [ ] ${it.key}: ${it.label}${it.required ? ' (required)' : ''}${up}${how}`)
   }
   const extra = [...c.answers.entries()].filter(([k]) => !c.checklist.some((i) => i.key === k))
   if (extra.length) {
@@ -416,7 +417,7 @@ function buildInstructions(c: Ctx) {
     '',
     '## How to use your functions',
     '- Prefer show_form for simple facts: group 3 to 6 related questions into one form (for example business name, business phone, address, service area, hours) instead of asking them one by one. Keep open-ended or judgement questions (how calls should be answered, common customer questions) as normal chat questions, one at a time.',
-    '- When we already have info on file (What we already know, call notes, or answers marked from call notes), do not ask it fresh: show_form with confirm=true and every field pre-filled, and ask them to check it. Never pre-fill a value you are guessing.',
+    '- Items marked [on file, not yet confirmed] came from the manager or the call notes. Do not ask them fresh, but do have the client confirm them: when you reach that topic, show_form with confirm=true, every on-file field pre-filled with exactly the saved value, and any still-missing fields on the same topic added empty. Never pre-fill a value you are guessing. Confirm every on-file item before complete_onboarding.',
     '- Form submissions and uploads are saved automatically; do not call save_answers for them. Use save_answers for things they tell you in normal chat, right away.',
     '- request_upload for files (customer/contact lists, price books, logo, photos, documents). Give simple steps for exporting or finding the file, e.g. how to export customers to CSV from their job software if they mention it.',
     '- Show at most one form, upload box, locked box or link button per message, then wait for them to finish it.',
@@ -583,7 +584,7 @@ async function runTurn(session: Session, incoming: { role: 'user' | 'event'; con
       type: 'message',
       role: 'user',
       content:
-        '[System note, not typed by the client] The client just created their account and opened the onboarding. First, use save_answers (source "context") for checklist items that are already clearly answered in "What we already know" or the call notes. Then greet them by first name, say this takes a few minutes and they can stop and come back any time, and ask your first question.',
+        '[System note, not typed by the client] The client just created their account and opened the onboarding. First, use save_answers (source "context") for checklist items that are already clearly answered in "What we already know" or the call notes. Then greet them by first name, say this takes a few minutes and they can stop and come back any time. Then start with their business basics: one show_form with confirm=true that pre-fills what we have on file and adds the missing basics as empty fields.',
     })
   }
 
