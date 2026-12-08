@@ -361,6 +361,7 @@ export function OnboardingDetail({ id, emailed }: { id: string; emailed?: string
         : null,
   )
 
+  const router = useRouter()
   const load = useCallback(() => agent<Detail>("admin.session.get", { id }).then(setD, (e) => setError(errText(e))), [id])
   useEffect(() => {
     load()
@@ -405,6 +406,22 @@ export function OnboardingDetail({ id, emailed }: { id: string; emailed?: string
                 }}
               >
                 Resend invite
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-destructive"
+                onClick={async () => {
+                  if (!window.confirm("Delete this onboarding? This removes the chat, answers, uploaded files and saved logins. The client's portal account stays.")) return
+                  try {
+                    await agent("admin.session.delete", { id })
+                    router.push("/admin/onboarding")
+                  } catch (e) {
+                    setNote(errText(e))
+                  }
+                }}
+              >
+                <Trash2Icon className="size-4" /> Delete
               </Button>
             </div>
           </div>

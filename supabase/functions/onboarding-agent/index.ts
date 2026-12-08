@@ -1022,6 +1022,22 @@ async function handle(req: Request): Promise<Response> {
       if (error || !data) throw new HttpError(404, 'File not found.')
       return json({ url: data.signedUrl })
     }
+    if (action === 'admin.session.delete') {
+      // Removes this onboarding: uploaded files, saved logins (vault values wiped), chat and answers.
+      // The client's portal account is kept.
+      const files = await listUploads(session.id)
+      if (files.length) {
+        const { error } = await db.storage.from(UPLOAD_BUCKET).remove(files.map((f) => f.path))
+        if (error) throw new HttpError(500, "Couldn't delete the uploaded files. Try again.")
+      }
+      const { data: creds } = await db.from('ob_credentials').select('vault_secret_id').eq('session_id', session.id)
+      for (const c of creds ?? []) {
+        await db.rpc('ob_store_credential', { p_name: 'deleted', p_secret: '', p_existing: c.vault_secret_id })
+      }
+      const { error } = await db.from('ob_sessions').delete().eq('id', session.id)
+      if (error) throw new HttpError(500, "Couldn't delete this onboarding. Try again.")
+      return json({ ok: true, files_removed: files.length })
+    }
     if (action === 'admin.session.reveal') {
       const credId = str(body.credential_id, 60)
       const { data: cred } = await db.from('ob_credentials').select('id, vault_secret_id').eq('id', credId).eq('session_id', session.id).maybeSingle()
