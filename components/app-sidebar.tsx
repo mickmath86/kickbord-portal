@@ -182,14 +182,14 @@ export function AppSidebar({
   const navSecondary = isAdmin
     ? [
         {
+          title: "Intakes",
+          url: "/admin/intakes",
+          icon: <ListIcon />,
+        },
+        {
           title: "Admin",
           url: "/admin",
           icon: <ShieldIcon />,
-        },
-        {
-          title: "Onboarding",
-          url: "/admin/onboarding",
-          icon: <ListIcon />,
         },
         {
           title: "Playbooks",
