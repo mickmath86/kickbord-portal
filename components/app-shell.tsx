@@ -5,11 +5,12 @@ import { SiteHeader } from "@/components/site-header"
 import { ViewAsBanner } from "@/components/view-as-banner"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { getViewedAccount } from "@/lib/account"
+import { getStaff } from "@/lib/staff"
 
 export async function AppShell({ children }: { children: React.ReactNode }) {
   await connection()
   const { currentAccount, isViewingAs } = await getViewedAccount()
-  const isAdmin = currentAccount?.role === "admin" && !isViewingAs
+  const isAdmin = (currentAccount?.role === "admin" || !!(await getStaff())) && !isViewingAs
 
   return (
     <SidebarProvider
